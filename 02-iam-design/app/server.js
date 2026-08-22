@@ -130,7 +130,7 @@ app.get("/login", (req, res) => {
       redirect_uri: `${BASE_URL}/callback`,
 
       // Request only user-level permission initially
-      scope: "openid profile email read",
+      scope: "openid profile email offline_access read",
 
       audience: AUTH0_AUDIENCE,
 
@@ -208,8 +208,22 @@ app.get("/callback", async (req, res) => {
 
     req.session.idToken =
       tokens.id_token;
-    
-    console.log("Access token", tokens.access_token);
+
+    req.session.refreshToken =
+      tokens.refresh_token;
+
+    console.log("[AUTH0 CALLBACK]");
+    console.log("Authorization Code + PKCE exchange: SUCCESS");
+    console.log(
+      "Refresh token received:",
+      Boolean(tokens.refresh_token)
+    );
+    console.log(
+      "Access token expires in:",
+      tokens.expires_in,
+      "seconds"
+    );
+    console.log("Token values were not displayed.");
 
     // Remove temporary PKCE values
     delete req.session.codeVerifier;
@@ -225,6 +239,171 @@ app.get("/callback", async (req, res) => {
       .status(500)
       .send("OAuth callback failed.");
 
+  }
+});
+
+// ----------------------------------------------------
+// REFRESH TOKEN ROTATION AND REPLAY TEST
+// ----------------------------------------------------
+
+app.get("/test-refresh-rotation", async (req, res) => {
+  try {
+    const originalRefreshToken =
+      req.session.refreshToken;
+
+    if (!originalRefreshToken) {
+      return res
+        .status(401)
+        .send(
+          "No refresh token available. Log out and log in again first."
+        );
+    }
+
+    console.log("\n" + "=".repeat(72));
+    console.log(
+      "SECURENOVA PROJECT 4 - AUTH0 REFRESH TOKEN ROTATION TEST"
+    );
+    console.log("=".repeat(72));
+    console.log("Original refresh token available: YES");
+    console.log("Token value displayed            : NO");
+
+    // First exchange: this should succeed and rotate the token.
+    const firstResponse = await fetch(
+      `https://${AUTH0_DOMAIN}/oauth/token`,
+      {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          client_id: AUTH0_CLIENT_ID,
+          client_secret: AUTH0_CLIENT_SECRET,
+          refresh_token: originalRefreshToken
+        })
+      }
+    );
+
+    const firstResult =
+      await firstResponse.json();
+
+    console.log("\n[FIRST REFRESH-TOKEN EXCHANGE]");
+    console.log(
+      "HTTP status              :",
+      firstResponse.status
+    );
+    console.log(
+      "Exchange successful      :",
+      firstResponse.ok
+    );
+    console.log(
+      "New access token issued  :",
+      Boolean(firstResult.access_token)
+    );
+    console.log(
+      "New refresh token issued :",
+      Boolean(firstResult.refresh_token)
+    );
+
+    if (!firstResponse.ok) {
+      console.log(
+        "Error:",
+        firstResult.error || "unknown_error"
+      );
+
+      return res
+        .status(500)
+        .send("Initial refresh-token exchange failed.");
+    }
+
+    // Retain the new token for normal application use.
+    req.session.refreshToken =
+      firstResult.refresh_token;
+
+    req.session.accessToken =
+      firstResult.access_token;
+
+    // Replay the old token after it has already been rotated.
+    const replayResponse = await fetch(
+      `https://${AUTH0_DOMAIN}/oauth/token`,
+      {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          client_id: AUTH0_CLIENT_ID,
+          client_secret: AUTH0_CLIENT_SECRET,
+          refresh_token: originalRefreshToken
+        })
+      }
+    );
+
+    const replayResult =
+      await replayResponse.json();
+
+    console.log("\n[OLD REFRESH-TOKEN REPLAY]");
+    console.log(
+      "HTTP status       :",
+      replayResponse.status
+    );
+    console.log(
+      "Replay successful :",
+      replayResponse.ok
+    );
+    console.log(
+      "Auth0 error       :",
+      replayResult.error || "none"
+    );
+    console.log(
+      "Error description :",
+      replayResult.error_description ||
+        "No description returned"
+    );
+    console.log(
+      "Timestamp         :",
+      new Date().toISOString()
+    );
+
+    console.log("\n[SECURITY RESULT]");
+
+    if (
+      !replayResponse.ok &&
+      replayResult.error === "invalid_grant"
+    ) {
+      console.log(
+        "PASS - Auth0 rejected reuse of the old refresh token."
+      );
+      console.log(
+        "Refresh-token rotation and replay detection are working."
+      );
+    } else {
+      console.log(
+        "FAIL - Old refresh-token replay was not rejected as expected."
+      );
+    }
+
+    console.log("=".repeat(72));
+
+    res.send(`
+      <h1>Refresh-token rotation test completed</h1>
+      <p>Check the Codespace terminal for the security result.</p>
+      <p>No token values were displayed.</p>
+    `);
+  } catch (error) {
+    console.error(
+      "Refresh-token rotation test failed:",
+      error.message
+    );
+
+    res
+      .status(500)
+      .send("Refresh-token rotation test failed.");
   }
 });
 

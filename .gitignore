@@ -1,0 +1,18 @@
+# Python virtual environments
+.venv/
+**/.venv/
+
+# Generated Python files
+__pycache__/
+*.py[cod]
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+
+# Generated cryptographic key material
+04-blue-team/identity-binding/keys/
+
+# VS Code workspace-specific settings
+.vscode/
